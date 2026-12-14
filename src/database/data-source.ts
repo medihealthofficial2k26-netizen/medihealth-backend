@@ -2,18 +2,16 @@ import { DataSource } from 'typeorm';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { SnakeNamingStrategy } from '../common/strategies/snake-naming.strategy';
+import { buildPostgresConnectionConfig } from './db-config.util';
 
 // Load environmental variables for database migration commands
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
+const pgConfig = buildPostgresConnectionConfig();
+
 export const AppDataSource = new DataSource({
   type: 'postgres',
-  host: process.env.DB_HOST,
-  port: parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USERNAME,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_DATABASE,
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ...pgConfig,
   synchronize: false,
   logging: process.env.DB_LOGGING === 'true' ? true : ['error'],
   namingStrategy: new SnakeNamingStrategy(),

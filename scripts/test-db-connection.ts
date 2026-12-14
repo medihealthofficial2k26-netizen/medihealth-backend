@@ -5,25 +5,34 @@
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { Client } from 'pg';
+import { buildPostgresConnectionConfig } from '../src/database/db-config.util';
 
 dotenv.config({ path: path.join(__dirname, '../.env') });
 
 async function main() {
-  const config = {
-    host: process.env.DB_HOST || 'localhost',
-    port: parseInt(process.env.DB_PORT || '5432', 10),
-    user: process.env.DB_USERNAME || 'postgres',
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_DATABASE || 'postgres',
-    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
-  };
+  const pgConfig = buildPostgresConnectionConfig();
+  const usingUrl = Boolean(pgConfig.url);
+  const clientConfig = usingUrl
+    ? { connectionString: pgConfig.url, ssl: pgConfig.ssl }
+    : {
+        host: pgConfig.host || 'localhost',
+        port: pgConfig.port || 5432,
+        user: pgConfig.username || 'postgres',
+        password: pgConfig.password,
+        database: pgConfig.database || 'postgres',
+        ssl: pgConfig.ssl,
+      };
 
   console.log('Testing connection to PostgreSQL...');
-  console.log(`  host: ${config.host}:${config.port}`);
-  console.log(`  user: ${config.user}`);
-  console.log(`  database: ${config.database}`);
+  if (usingUrl) {
+    console.log('  using: DATABASE_URL (SSL enabled:', Boolean(pgConfig.ssl), ')');
+  } else {
+    console.log(`  host: ${clientConfig.host}:${clientConfig.port}`);
+    console.log(`  user: ${clientConfig.user}`);
+    console.log(`  database: ${clientConfig.database}`);
+  }
 
-  const client = new Client(config);
+  const client = new Client(clientConfig);
 
   try {
     await client.connect();
@@ -31,21 +40,25 @@ async function main() {
     console.log('\n✓ Connected successfully');
     console.log(`  ${version.rows[0].version.split(',')[0]}`);
 
-    const dbExists = await client.query(
-      `SELECT 1 FROM pg_database WHERE datname = $1`,
-      [process.env.DB_DATABASE],
-    );
+    if (!usingUrl && process.env.DB_DATABASE) {
+      const dbExists = await client.query(
+        `SELECT 1 FROM pg_database WHERE datname = $1`,
+        [process.env.DB_DATABASE],
+      );
 
-    if (dbExists.rowCount === 0 && process.env.DB_DATABASE !== 'postgres') {
-      console.log(`\nDatabase "${process.env.DB_DATABASE}" does not exist. Creating...`);
-      await client.query(`CREATE DATABASE ${process.env.DB_DATABASE}`);
-      console.log(`✓ Database "${process.env.DB_DATABASE}" created`);
+      if (dbExists.rowCount === 0 && process.env.DB_DATABASE !== 'postgres') {
+        console.log(`\nDatabase "${process.env.DB_DATABASE}" does not exist. Creating...`);
+        await client.query(`CREATE DATABASE ${process.env.DB_DATABASE}`);
+        console.log(`✓ Database "${process.env.DB_DATABASE}" created`);
+      }
     }
 
     await client.end();
 
     // Reconnect to target database for extension checks
-    const dbClient = new Client({ ...config, database: process.env.DB_DATABASE });
+    const dbClient = usingUrl
+      ? new Client(clientConfig)
+      : new Client({ ...clientConfig, database: process.env.DB_DATABASE });
     await dbClient.connect();
 
     const postgis = await dbClient.query(
